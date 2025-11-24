@@ -27,7 +27,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
+import java.io.File
+import java.io.InputStreamReader
+import java.net.URL
 import kotlin.math.max
+
+// --- IMPORT HELPER CỦA BẠN ---
+// (Đảm bảo bạn vẫn giữ file LrcHelper và LyricLine trong project)
+import com.example.melodyplayer.utils.LrcHelper
+import com.example.melodyplayer.utils.LyricLine
 
 @OptIn(UnstableApi::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -49,6 +57,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val collectionsPrefs = context.getSharedPreferences("collections", Context.MODE_PRIVATE)
     private val _collections = MutableStateFlow<List<String>>(emptyList())
     val collections: StateFlow<List<String>> = _collections.asStateFlow()
+
+    // ================== LYRICS STATE ==================
+    private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
+    val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
+
+    private val _currentLyricIndex = MutableStateFlow(-1)
+    val currentLyricIndex: StateFlow<Int> = _currentLyricIndex.asStateFlow()
+
+    // Thêm Offset để chỉnh tay nếu cần (tùy chọn)
+    private val _lyricOffset = MutableStateFlow(0L)
 
     init {
         // Khởi tạo MediaController
@@ -178,8 +196,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ================== QUẢN LÝ DANH SÁCH CHỌN TẠM (ĐỂ TRUYỀN QUA NAVIGATION) ==================
-    // 👇 ĐOẠN CODE FIX LỖI CRASH ĐƯỢC THÊM VÀO ĐÂY 👇
+    // ================== QUẢN LÝ DANH SÁCH CHỌN TẠM ==================
 
     private val _selectedCollectionSongs = MutableStateFlow<List<Song>>(emptyList())
     val selectedCollectionSongs: StateFlow<List<Song>> = _selectedCollectionSongs.asStateFlow()
@@ -187,8 +204,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun setSelectedCollectionSongs(songs: List<Song>) {
         _selectedCollectionSongs.value = songs
     }
-
-    // 👆 HẾT ĐOẠN CODE FIX LỖI 👆
 
     // ================== PLAYER LOGIC ==================
 
@@ -223,6 +238,84 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _playbackError.value = null
     }
 
+    // ================== LYRIC LOGIC (MỚI - KHÔNG DÙNG API) ==================
+
+    /**
+     * Hàm này tự động tải lyric dựa trên nguồn nhạc:
+     * 1. Nếu là URL Online -> Đổi đuôi thành .lrc và tải về.
+     * 2. Nếu là File Local -> Tìm file .lrc cùng thư mục.
+     * 3. Nếu là Resource ID -> Tìm file .lrc trong assets.
+     */
+    // ================== LYRIC LOGIC (CẬP NHẬT) ==================
+
+    private fun loadLyrics(song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            // 1. Reset trạng thái cũ
+            _lyrics.value = emptyList()
+            _currentLyricIndex.value = -1
+
+            var lyricContent: String? = null
+
+            try {
+                // --- ƯU TIÊN 1: Lấy trực tiếp từ trường 'lyrics' trong Model Song ---
+                // (Đây là chỗ chứa link file .lrc trên Cloudinary mà bạn đã khai báo)
+                if (!song.lyrics.isNullOrBlank() && song.lyrics.startsWith("http")) {
+                    Log.d(TAG, "🔗 Đang tải lyric từ link được chỉ định: ${song.lyrics}")
+                    try {
+                        lyricContent = URL(song.lyrics).readText()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "❌ Link lyric chỉ định bị lỗi, thử fallback sang nguồn khác...")
+                    }
+                }
+
+                // --- ƯU TIÊN 2: Nếu không có link riêng, thử tìm trong Assets (Nhạc Offline) ---
+                if (lyricContent == null && !song.resId.isNullOrBlank()) {
+                    val fileName = "${song.resId}.lrc"
+                    try {
+                        lyricContent = context.assets.open(fileName).use {
+                            InputStreamReader(it).readText()
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                // --- ƯU TIÊN 3: Tự đoán link từ Audio URL (Fallback cuối cùng) ---
+                if (lyricContent == null && !song.audioUrl.isNullOrBlank()) {
+                    val url = song.audioUrl
+                    if (url.startsWith("http")) {
+                        // Xử lý Cloudinary: Đổi đuôi .mp3 -> .lrc và folder /video/ -> /raw/
+                        var lrcUrl = if (url.contains(".")) url.substringBeforeLast(".") + ".lrc" else "$url.lrc"
+                        if (lrcUrl.contains("/video/upload/")) {
+                            lrcUrl = lrcUrl.replace("/video/upload/", "/raw/upload/")
+                        }
+
+                        try {
+                            lyricContent = URL(lrcUrl).readText()
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Không tìm thấy lyric tự động: ${e.message}")
+                        }
+                    }
+                }
+
+                // 2. Parse và đẩy lên UI
+                if (!lyricContent.isNullOrBlank()) {
+                    val parsedLyrics = LrcHelper.parseLyrics(lyricContent)
+                    withContext(Dispatchers.Main) {
+                        if (parsedLyrics.isNotEmpty()) {
+                            _lyrics.value = parsedLyrics
+                            Log.d(TAG, "✅ Đã load xong ${parsedLyrics.size} dòng lyric")
+                        }
+                    }
+                } else {
+                    Log.d(TAG, "⚠️ Không tìm thấy nội dung lyric nào cho bài: ${song.title}")
+                }
+
+            } catch (e: Exception) {
+                Log.e(TAG, "🔥 Lỗi tải lyric: ${e.message}")
+            }
+        }
+    }
+    // ================== PLAYLIST & CONTROLLER LOGIC ==================
+
     fun setPlaylist(songs: List<Song>, startIndex: Int = 0) {
         if (songs.isEmpty()) {
             _playbackError.value = "Danh sách phát trống"
@@ -233,23 +326,32 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val controller = awaitController() ?: return@launch
             ensureServiceRunning()
 
-            val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
+            val targetSong = songs.getOrNull(startIndex)
 
             try {
                 val mediaItems = buildMediaItems(songs)
                 if (mediaItems.isEmpty()) {
-                    _playbackError.value = "Không có bài hát hợp lệ nào để phát."
+                    _playbackError.value = "Không có bài hát hợp lệ."
                     return@launch
                 }
 
-                controller.setMediaItems(mediaItems, safeIndex, 0L)
+                var newIndex = 0
+                if (targetSong != null) {
+                    newIndex = mediaItems.indexOfFirst {
+                        it.mediaMetadata.title == targetSong.title &&
+                                it.mediaMetadata.artist == targetSong.artist
+                    }
+                }
+                if (newIndex == -1) newIndex = 0
+
+                controller.setMediaItems(mediaItems, newIndex, 0L)
                 controller.prepare()
                 controller.play()
 
                 _playlist.value = songs
                 _playbackError.value = null
             } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi thiết lập danh sách phát: ${e.message}", e)
+                Log.e(TAG, "Lỗi setup playlist: ${e.message}", e)
                 _playbackError.value = "Lỗi: ${e.message}"
             }
         }
@@ -263,85 +365,60 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val controller = awaitController() ?: return@launch
             ensureServiceRunning()
             try {
-                val mediaIdToSeek = mediaIdToSong.entries.find { it.value == songs[index] }?.key
-                if (mediaIdToSeek != null) {
-                    for (i in 0 until controller.mediaItemCount) {
-                        if (controller.getMediaItemAt(i).mediaId == mediaIdToSeek) {
-                            controller.seekTo(i, 0L)
-                            controller.play()
-                            break
-                        }
+                val targetSong = songs[index]
+                var foundIndex = -1
+
+                for (i in 0 until controller.mediaItemCount) {
+                    val item = controller.getMediaItemAt(i)
+                    if (item.mediaMetadata.title == targetSong.title &&
+                        item.mediaMetadata.artist == targetSong.artist) {
+                        foundIndex = i
+                        break
                     }
                 }
+
+                if (foundIndex != -1) {
+                    controller.seekTo(foundIndex, 0L)
+                    controller.play()
+                } else {
+                    _playbackError.value = "Không tìm thấy bài hát"
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi chuyển bài", e)
-                _playbackError.value = "Không thể chuyển bài hát"
+                Log.e(TAG, "Lỗi chuyển bài", e)
             }
         }
     }
 
     fun togglePlayPause() {
         controller?.let {
-            try {
-                if (it.isPlaying) it.pause() else it.play()
-            } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi play/pause", e)
-            }
+            if (it.isPlaying) it.pause() else it.play()
         }
     }
 
     fun nextSong() {
-        controller?.let {
-            try {
-                if (it.hasNextMediaItem()) it.seekToNextMediaItem()
-            } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi next", e)
-            }
-        }
+        controller?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
     }
 
     fun prevSong() {
-        controller?.let {
-            try {
-                if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem()
-            } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi prev", e)
-            }
-        }
+        controller?.let { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() }
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.let {
-            try {
-                it.seekTo(positionMs)
-            } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi seek", e)
-            }
-        }
+        controller?.seekTo(positionMs)
     }
 
     fun toggleShuffle() {
-        controller?.let {
-            try {
-                it.shuffleModeEnabled = !it.shuffleModeEnabled
-            } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi toggle shuffle", e)
-            }
-        }
+        controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     }
 
     fun cycleRepeatMode() {
         controller?.let {
-            try {
-                val newMode = when (it.repeatMode) {
-                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                    else -> Player.REPEAT_MODE_OFF
-                }
-                it.repeatMode = newMode
-            } catch (e: Exception) {
-                Log.e(TAG, "Lỗi khi cycle repeat", e)
+            val newMode = when (it.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
             }
+            it.repeatMode = newMode
         }
     }
 
@@ -352,7 +429,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (controller == null) setupController(controllerInstance)
             controllerInstance
         } catch (e: Exception) {
-            Log.e(TAG, "Không thể kết nối MediaController", e)
             _playbackError.value = "Không thể kết nối đến trình phát"
             null
         }
@@ -370,8 +446,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // 1. Cập nhật bài hát hiện tại
                 val song = mediaItem?.mediaId?.let { mediaIdToSong[it] }
                 _currentSong.value = song
+
+                // Reset Offset
+                _lyricOffset.value = 0L
+
+                // 2. Tải Lyric mới (GỌI HÀM loadLyrics THAY VÌ API)
+                if (song != null) {
+                    loadLyrics(song)
+                } else {
+                    _lyrics.value = emptyList()
+                    _currentLyricIndex.value = -1
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -387,22 +475,38 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
         })
 
+        // 3. Vòng lặp cập nhật tiến độ và highlight lyric
         positionJob?.cancel()
         positionJob = viewModelScope.launch {
             while (isActive) {
                 val duration = controllerInstance.duration
                 val buffered = controllerInstance.bufferedPosition
-                _playbackPosition.value = max(0L, controllerInstance.currentPosition)
+                val currentPos = max(0L, controllerInstance.currentPosition)
+
+                _playbackPosition.value = currentPos
                 _duration.value = if (duration != C.TIME_UNSET && duration > 0) duration else 0L
                 _bufferedPosition.value = if (buffered != C.TIME_UNSET && buffered > 0) buffered else 0L
-                delay(500)
+
+                // Logic Highlight Lyric
+                val lyricsList = _lyrics.value
+                val offset = _lyricOffset.value
+
+                if (lyricsList.isNotEmpty()) {
+                    val adjustedPos = currentPos - offset
+                    val index = lyricsList.indexOfLast { it.startTimeMs <= adjustedPos }
+                    if (index != _currentLyricIndex.value) {
+                        _currentLyricIndex.value = index
+                    }
+                }
+
+                delay(100) // 100ms cho mượt
             }
         }
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
         Log.e(TAG, "Lỗi phát nhạc: ${error.message}", error)
-        _playbackError.value = error.localizedMessage ?: "Đã xảy ra lỗi khi phát nhạc"
+        _playbackError.value = error.localizedMessage ?: "Đã xảy ra lỗi"
     }
 
     private fun ensureServiceRunning() {
@@ -410,39 +514,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val intent = Intent(context, PlaybackService::class.java)
             ContextCompat.startForegroundService(context, intent)
         } catch (e: Exception) {
-            Log.w(TAG, "Không thể khởi chạy service phát nhạc", e)
+            Log.w(TAG, "Không thể khởi chạy service", e)
         }
     }
 
     private fun buildMediaItems(songs: List<Song>): List<MediaItem> {
         mediaIdToSong.clear()
-
         return songs.mapIndexedNotNull { index, song ->
             var finalUri: Uri? = null
-
             if (!song.resId.isNullOrBlank()) {
-                val resourceId = context.resources.getIdentifier(
-                    song.resId,
-                    "raw",
-                    context.packageName
-                )
-                if (resourceId != 0) {
-                    finalUri = Uri.parse("android.resource://${context.packageName}/$resourceId")
-                }
+                val resourceId = context.resources.getIdentifier(song.resId, "raw", context.packageName)
+                if (resourceId != 0) finalUri = Uri.parse("android.resource://${context.packageName}/$resourceId")
             }
+            val cleanUrl = song.audioUrl?.trim() ?: ""
+            if (finalUri == null && cleanUrl.startsWith("http")) finalUri = Uri.parse(cleanUrl)
 
-            if (finalUri == null && !song.audioUrl.isNullOrBlank() && song.audioUrl.startsWith("http")) {
-                finalUri = Uri.parse(song.audioUrl)
-            }
-
-            if (finalUri == null) {
-                return@mapIndexedNotNull null
-            }
+            if (finalUri == null) return@mapIndexedNotNull null
 
             val mediaId = "item-$index-${song.title.hashCode()}"
             val metadata = MediaMetadata.Builder()
-                .setTitle(song.title.ifBlank { "Không rõ tên bài" })
-                .setArtist(song.artist.ifBlank { "Không rõ ca sĩ" })
+                .setTitle(song.title.ifBlank { "Unknow" })
+                .setArtist(song.artist.ifBlank { "Unknown" })
                 .setArtworkUri(song.imageUrl?.let { Uri.parse(it) })
                 .build()
 

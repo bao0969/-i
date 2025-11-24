@@ -219,7 +219,7 @@ fun CollectionsScreen(
                             val encodedTitle = Uri.encode(collectionName)
 
                             // Gọi đến route COLLECTION_DETAIL (đã sửa trong Routes.kt thành "collection/{title}")
-                            navController.navigate("collection/$encodedTitle") {
+                            navController.navigate("saved_collection/$encodedTitle") {
                                 launchSingleTop = true
                             }
                         },

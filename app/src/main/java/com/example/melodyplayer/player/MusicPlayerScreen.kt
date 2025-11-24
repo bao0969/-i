@@ -1,32 +1,27 @@
 package com.example.melodyplayer.player
 
 import android.graphics.drawable.BitmapDrawable
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
 import androidx.media3.common.Player
 import androidx.navigation.NavController
 import androidx.palette.graphics.Palette
@@ -35,58 +30,60 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.example.melodyplayer.model.Song
+import com.example.melodyplayer.utils.LyricLine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MusicPlayerScreen(
     navController: NavController,
     playerVM: PlayerViewModel
 ) {
+    // --- STATE TỪ VIEWMODEL ---
     val currentSong by playerVM.currentSong.collectAsState()
     val isPlaying by playerVM.isPlaying.collectAsState()
     val playlist by playerVM.playlist.collectAsState()
-    val playbackPosition by playerVM.playbackPosition.collectAsState()
-    val playbackDuration by playerVM.duration.collectAsState()
+    val position by playerVM.playbackPosition.collectAsState()
+    val duration by playerVM.duration.collectAsState()
     val repeatMode by playerVM.repeatMode.collectAsState()
-    val playbackError by playerVM.playbackError.collectAsState()
     val favoriteSongs by playerVM.favoriteSongs.collectAsState()
     val sleepEndTime by playerVM.sleepEndTime.collectAsState()
 
+    // Lyric State
+    val lyrics by playerVM.lyrics.collectAsState()
+    val currentLyricIndex by playerVM.currentLyricIndex.collectAsState()
+
+    // --- UI STATE ---
     var showPlaylist by remember { mutableStateOf(false) }
     var showCollectionDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
-    var showSleepConfirmation by remember { mutableStateOf(false) }
 
-    var sliderValue by remember { mutableStateOf(0f) }
+    var sliderValue by remember { mutableFloatStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
 
+    // --- COLORS ---
     var dominantColor by remember { mutableStateOf(Color(0xFF1DB954)) }
     var vibrantColor by remember { mutableStateOf(Color(0xFF1DB954)) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    // Extract palette
+    // --- TRÍCH XUẤT MÀU ---
     LaunchedEffect(currentSong?.imageUrl) {
         currentSong?.imageUrl?.let { url ->
             try {
                 val loader = ImageLoader(context)
-                val req = ImageRequest.Builder(context)
-                    .data(url)
-                    .allowHardware(false)
-                    .build()
-
+                val req = ImageRequest.Builder(context).data(url).allowHardware(false).build()
                 val result = loader.execute(req) as SuccessResult
                 val bmp = (result.drawable as? BitmapDrawable)?.bitmap
-
                 bmp?.let {
                     Palette.from(it).generate { p ->
-                        if (p != null) {
-                            dominantColor = Color(p.getDominantColor(0xFF1DB954.toInt()))
-                            vibrantColor = Color(p.getVibrantColor(0xFF1DB954.toInt()))
+                        p?.let { palette ->
+                            dominantColor = Color(palette.getDominantColor(0xFF1DB954.toInt()))
+                            vibrantColor = Color(palette.getVibrantColor(0xFF1DB954.toInt()))
                         }
                     }
                 }
@@ -94,483 +91,232 @@ fun MusicPlayerScreen(
         }
     }
 
-    val duration = playbackDuration.coerceAtLeast(0L)
-    val progress = if (duration > 0) playbackPosition.toFloat() / duration else 0f
-    val displayedProgress = if (isSeeking) sliderValue else progress
-    val elapsed = if (isSeeking) (sliderValue * duration).toLong() else playbackPosition
+    val realDuration = duration.coerceAtLeast(1L)
+    val progress = if (isSeeking) sliderValue else position.toFloat() / realDuration
 
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    LaunchedEffect(playbackError) {
-        playbackError?.let {
-            snackbarHostState.showSnackbar(it)
-            playerVM.clearError()
-        }
-    }
-
+    // --- GIAO DIỆN CHÍNH ---
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        dominantColor.copy(0.7f),
-                        dominantColor.copy(0.5f),
-                        Color(0xFF0D0D0D),
-                        Color(0xFF0D0D0D)
-                    )
-                )
-            )
+            .background(Brush.verticalGradient(listOf(dominantColor.copy(0.7f), Color(0xFF0D0D0D))))
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
+            modifier = Modifier.fillMaxSize().statusBarsPadding()
         ) {
-
-            // TOP BAR
+            // 1. TOP BAR
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.fillMaxWidth().padding(16.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically
             ) {
                 IconButton(onClick = { navController.popBackStack() }) {
-                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(32.dp))
                 }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                    Text("ĐANG PHÁT TỪ DANH SÁCH PHÁT", color = Color.White.copy(0.7f), fontSize = 11.sp)
-                    Text("Daily Mix 2", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-
-                Row {
-                    IconButton(onClick = { showSleepDialog = true }) {
-                        Icon(Icons.Default.Timer, null, tint = Color.White)
-                    }
-                    IconButton(onClick = {}) {
-                        Icon(Icons.Default.MoreVert, null, tint = Color.White)
-                    }
-                }
-            }
-
-            // CENTER SECTION (UPDATED WITH PAGER)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-
-                    // Pager State cho 2 trang: 0 = Ảnh, 1 = Lời bài hát
-                    val pagerState = rememberPagerState(pageCount = { 2 })
-
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) { page ->
-                        if (page == 0) {
-                            // --- PAGE 0: ALBUM ART ---
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(320.dp)
-                                        .padding(24.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .shadow(24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = currentSong?.imageUrl ?: "",
-                                        contentDescription = "",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-                        } else {
-                            // --- PAGE 1: LYRICS ---
-                            val lyricsText = "Lời bài hát chưa được cập nhật cho bài hát này."
-                            LyricsView(lyrics = lyricsText)
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // PAGE INDICATOR (Dấu chấm tròn)
-                    Row(
-                        modifier = Modifier
-                            .height(10.dp)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        repeat(2) { iteration ->
-                            val color = if (pagerState.currentPage == iteration) Color.White else Color.White.copy(alpha = 0.3f)
-                            Box(
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(color)
-                                    .size(6.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // SONG INFO
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(34.dp)
-                                .clipToBounds(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            MarqueeText(
-                                text = currentSong?.title ?: "No song",
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Text(
-                            text = currentSong?.artist ?: "Unknown Artist",
-                            fontSize = 16.sp,
-                            color = Color.White.copy(0.8f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        // [ĐÃ SỬA] Thêm khoảng đệm ở đây để đẩy chữ lên, tránh bị Slider che
-                        Spacer(Modifier.height(16.dp))
-                    }
+                    Text("ĐANG PHÁT", color = Color.White.copy(0.7f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(if (playlist.isNotEmpty()) "Danh sách phát" else "Riêng lẻ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = { showSleepDialog = true }) {
+                    Icon(Icons.Default.Timer, null, tint = if (sleepEndTime != null) vibrantColor else Color.White)
                 }
             }
 
-            // [ĐÃ SỬA] Thêm khoảng đệm lớn giữa phần thông tin bài hát và thanh Slider
-            Spacer(Modifier.height(24.dp))
+            // 2. TRÌNH CHIẾU (ẢNH BÌA / LYRIC)
+            val pagerState = rememberPagerState(pageCount = { 2 })
 
-            // PROGRESS BAR & TIMER DISPLAY
-            Column(
-                modifier = Modifier.padding(horizontal = 24.dp)
-            ) {
-                Slider(
-                    value = displayedProgress,
-                    onValueChange = {
-                        sliderValue = it
-                        isSeeking = true
-                    },
-                    onValueChangeFinished = {
-                        isSeeking = false
-                        playerVM.seekTo((sliderValue * duration).toLong())
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(0.3f)
-                    )
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) { page ->
+                if (page == 0) {
+                    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                        AsyncImage(
+                            model = currentSong?.imageUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(320.dp).clip(RoundedCornerShape(12.dp)).shadow(24.dp)
+                        )
+                    }
+                } else {
+                    LyricsView(lyrics, currentLyricIndex) { playerVM.seekTo(it) }
+                }
+            }
+
+            Row(Modifier.height(20.dp).fillMaxWidth(), Arrangement.Center) {
+                repeat(2) { i ->
+                    Box(Modifier.padding(4.dp).size(6.dp).clip(CircleShape).background(if (pagerState.currentPage == i) Color.White else Color.White.copy(0.3f)))
+                }
+            }
+
+            // 3. THÔNG TIN & SLIDER
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    text = currentSong?.title ?: "Chưa chọn bài hát",
+                    fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.fillMaxWidth().basicMarquee(),
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = currentSong?.artist ?: "",
+                    fontSize = 16.sp, color = Color.White.copy(0.7f),
+                    modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(formatTime(elapsed), color = Color.White.copy(0.7f), fontSize = 12.sp)
-                    Text(formatTime(duration), color = Color.White.copy(0.7f), fontSize = 12.sp)
+                Spacer(Modifier.height(24.dp))
+
+                Slider(
+                    value = progress,
+                    onValueChange = { sliderValue = it; isSeeking = true },
+                    onValueChangeFinished = { isSeeking = false; playerVM.seekTo((sliderValue * realDuration).toLong()) },
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(0.3f))
+                )
+
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    val currentPos = if (isSeeking) (sliderValue * realDuration).toLong() else position
+                    Text(formatTime(currentPos), color = Color.White.copy(0.7f), fontSize = 12.sp)
+                    Text(formatTime(realDuration), color = Color.White.copy(0.7f), fontSize = 12.sp)
                 }
 
-                // Hiển thị thời gian đếm ngược ở đây - Bên dưới thanh thời gian
-                sleepEndTime?.let { endTime ->
-                    val currentTime = remember { mutableStateOf(System.currentTimeMillis()) }
-
-                    LaunchedEffect(Unit) {
-                        while (true) {
-                            currentTime.value = System.currentTimeMillis()
-                            delay(1000)
-                        }
-                    }
-
-                    val remainingMs = endTime - currentTime.value
-                    if (remainingMs > 0) {
-                        val remainingMinutes = (remainingMs / 1000 / 60).toInt()
-                        val remainingSeconds = ((remainingMs / 1000) % 60).toInt()
-
-                        Spacer(Modifier.height(8.dp))
+                sleepEndTime?.let { end ->
+                    val remain = end - System.currentTimeMillis()
+                    if (remain > 0) {
+                        LaunchedEffect(Unit) { while (true) { delay(1000); sliderValue += 0f } }
                         Text(
-                            text = "Nhạc sẽ tắt sau: ${remainingMinutes}:${String.format("%02d", remainingSeconds)}",
-                            fontSize = 13.sp,
-                            color = vibrantColor,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                            "Tắt nhạc sau: ${formatTime(remain)}",
+                            color = vibrantColor, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            // CONTROLS
+            // 4. CONTROLS
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically
             ) {
-                val isFavorite =
-                    currentSong?.let { "${it.title}||${it.artist}" in favoriteSongs } == true
+                val isFav = currentSong?.let { "${it.title}||${it.artist}" in favoriteSongs } == true
 
-                IconButton(
-                    onClick = {
-                        currentSong?.let {
-                            if (!isFavorite) {
-                                showCollectionDialog = true
-                            } else {
-                                playerVM.toggleFavorite(it)
-                            }
+                // Nút Tim
+                IconButton(onClick = {
+                    currentSong?.let {
+                        if (isFav) {
+                            playerVM.toggleFavorite(it)
+                            scope.launch { snackbarHostState.showSnackbar("Đã xóa khỏi Yêu thích") }
+                        } else {
+                            showCollectionDialog = true
                         }
                     }
-                ) {
-                    Icon(
-                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        null,
-                        tint = if (isFavorite) vibrantColor else Color.White.copy(0.7f)
-                    )
+                }) {
+                    Icon(if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFav) vibrantColor else Color.White.copy(0.7f))
                 }
 
                 IconButton(onClick = { playerVM.prevSong() }) {
-                    Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(44.dp))
+                    Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(40.dp))
                 }
 
-                FloatingActionButton(
-                    onClick = { playerVM.togglePlayPause() },
-                    containerColor = Color.White,
-                ) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(36.dp)
-                    )
+                FloatingActionButton(onClick = { playerVM.togglePlayPause() }, containerColor = Color.White) {
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(36.dp))
                 }
 
                 IconButton(onClick = { playerVM.nextSong() }) {
-                    Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(44.dp))
+                    Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(40.dp))
                 }
 
                 IconButton(onClick = { playerVM.cycleRepeatMode() }) {
-                    val icon =
-                        if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
-                    val tint =
-                        if (repeatMode != Player.REPEAT_MODE_OFF) vibrantColor else Color.White.copy(0.7f)
-                    Icon(icon, null, tint = tint)
+                    Icon(
+                        if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        null, tint = if (repeatMode != Player.REPEAT_MODE_OFF) vibrantColor else Color.White.copy(0.7f)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            // BOTTOM CONTROLS
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // 5. BOTTOM ACTIONS
+            Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 16.dp), Arrangement.SpaceBetween) {
                 Icon(Icons.Default.Devices, null, tint = vibrantColor)
-                Icon(Icons.Default.Share, null, tint = Color.White.copy(0.7f))
                 IconButton(onClick = { showPlaylist = !showPlaylist }) {
                     Icon(Icons.Default.QueueMusic, null, tint = Color.White.copy(0.7f))
                 }
             }
         }
 
-        // PLAYLIST OVERLAY
+        // --- DIALOGS ---
+
         if (showPlaylist) {
-            PlaylistOverlay(
-                playlist = playlist,
-                currentSong = currentSong,
-                onClose = { showPlaylist = false },
-                onSelect = {
-                    playerVM.playSong(it)
-                    showPlaylist = false
-                }
-            )
+            PlaylistOverlay(playlist, currentSong, { showPlaylist = false }) {
+                playerVM.playSong(it); showPlaylist = false
+            }
         }
 
-        // ADD COLLECTION DIALOG
+        // --- [SỬA LỖI] Dialog Thêm Collection: CHỈ THÊM VÀO COLLECTION ĐƯỢC CHỌN ---
         if (showCollectionDialog) {
             AddToCollectionDialog(
                 currentSong = currentSong,
                 playerVM = playerVM,
-                snackbarHostState = snackbarHostState,
                 onDismiss = { showCollectionDialog = false },
-                onAddToCollection = { song, collectionName ->
+                onAddToCollection = { song, colName ->
                     scope.launch {
-                        playerVM.ensureCollectionExists(collectionName)
-                        playerVM.addSongToCollection(song, collectionName)
+                        // 1. Thêm vào bộ sưu tập được chọn
+                        playerVM.ensureCollectionExists(colName)
+                        playerVM.addSongToCollection(song, colName)
 
-                        if (collectionName != "Yêu thích") {
-                            playerVM.ensureCollectionExists("Yêu thích")
-                            playerVM.addSongToCollection(song, "Yêu thích")
+                        // 2. Chỉ toggle Favorite nếu người dùng chọn đúng bộ sưu tập "Yêu thích"
+                        if (colName == "Yêu thích") {
+                            playerVM.toggleFavorite(song)
                         }
-                        snackbarHostState.showSnackbar("Đã thêm vào $collectionName")
+
+                        // 3. Thông báo CHÍNH XÁC tên bộ sưu tập
+                        snackbarHostState.showSnackbar("Đã thêm vào $colName")
                     }
                     showCollectionDialog = false
                 }
             )
         }
 
-        // SLEEP TIMER DIALOG
         if (showSleepDialog) {
             SleepTimerDialog(
                 onDismiss = { showSleepDialog = false },
-                onSelect = { duration ->
-                    if (duration == 0L) {
-                        playerVM.cancelSleepTimer()
-                    } else {
-                        playerVM.startSleepTimer(duration)
-                        showSleepConfirmation = true
-                    }
+                onSelect = { ms ->
+                    if (ms == 0L) playerVM.cancelSleepTimer() else playerVM.startSleepTimer(ms)
                     showSleepDialog = false
+                    scope.launch { snackbarHostState.showSnackbar(if (ms > 0) "Đã hẹn giờ tắt" else "Đã hủy hẹn giờ") }
                 }
             )
         }
 
-        // SLEEP TIMER CONFIRMATION
-        if (showSleepConfirmation) {
-            AlertDialog(
-                onDismissRequest = { showSleepConfirmation = false },
-                title = {
-                    Text("Đã thiết lập thời gian ngủ", color = Color.White, fontWeight = FontWeight.Bold)
-                },
-                text = {
-                    sleepEndTime?.let { endTime ->
-                        val remainingMs = endTime - System.currentTimeMillis()
-                        val remainingMinutes = (remainingMs / 1000 / 60).toInt()
-                        Text(
-                            "Nhạc sẽ tự động tắt sau $remainingMinutes phút",
-                            color = Color.White.copy(0.8f)
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = { showSleepConfirmation = false },
-                        colors = ButtonDefaults.buttonColors(containerColor = vibrantColor)
-                    ) {
-                        Text("OK", color = Color.White)
-                    }
-                },
-                containerColor = Color(0xFF1E1E1E)
-            )
-        }
-
-        // SNACKBAR HOST
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 80.dp)
-        )
+        SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
     }
 }
 
-/* ============================================================
-   NEW: LYRICS VIEW
-   ============================================================ */
-@Composable
-fun LyricsView(
-    lyrics: String?
-) {
-    val lines = lyrics?.split("\n") ?: listOf("Chưa có lời bài hát")
+// --- SUB-COMPONENTS ---
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(340.dp)
-            .padding(horizontal = 24.dp)
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            itemsIndexed(lines) { _, line ->
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 32.sp
-                    ),
-                    color = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
-            }
-        }
+@Composable
+fun LyricsView(lyrics: List<LyricLine>, currentIndex: Int, onLineClick: (Long) -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentIndex) {
+        if (currentIndex in lyrics.indices) listState.animateScrollToItem(currentIndex, -150)
     }
-}
 
-/* ============================================================
-   PLAYLIST OVERLAY
-   ============================================================ */
-@Composable
-fun PlaylistOverlay(
-    playlist: List<Song>,
-    currentSong: Song?,
-    onClose: () -> Unit,
-    onSelect: (Int) -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xAA000000))
-            .clickable { onClose() }
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.7f)
-                .background(Color(0xFF1E1E1E), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .clickable(enabled = false) {}
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    Box(Modifier.fillMaxWidth().height(400.dp).padding(horizontal = 24.dp)) {
+        if (lyrics.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Đang tải lời bài hát...", color = Color.White.copy(0.5f)) }
+        } else {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(vertical = 50.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Đang phát (${playlist.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, null, tint = Color.White) }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(playlist) { index, song ->
-                    PlaylistItemCard(
-                        song = song,
-                        isPlaying = currentSong == song,
-                        onClick = { onSelect(index) }
+                itemsIndexed(lyrics) { index, line ->
+                    val active = index == currentIndex
+                    Text(
+                        text = line.content,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                            fontSize = if (active) 24.sp else 18.sp
+                        ),
+                        color = if (active) Color.White else Color.White.copy(0.3f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().clickable { onLineClick(line.startTimeMs) }.animateContentSize()
                     )
                 }
             }
@@ -578,338 +324,127 @@ fun PlaylistOverlay(
     }
 }
 
-/* ============================================================
-   PLAYLIST ITEM CARD
-   ============================================================ */
 @Composable
-fun PlaylistItemCard(song: Song, isPlaying: Boolean, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isPlaying) Color(0xFF1DB954).copy(0.2f) else Color(0xFF2C2C2C)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncImage(
-                model = song.imageUrl,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(60.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, color = Color.White.copy(0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+fun PlaylistOverlay(playlist: List<Song>, currentSong: Song?, onClose: () -> Unit, onSelect: (Int) -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(0.7f)).clickable { onClose() }) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.7f).background(Color(0xFF1E1E1E), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                Text("Danh sách phát", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.clickable { onClose() })
             }
-
-            if (isPlaying) {
-                Icon(Icons.Default.Equalizer, null, tint = Color(0xFF1DB954))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
+                itemsIndexed(playlist) { index, song ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .background(if (song == currentSong) Color(0xFF333333) else Color.Transparent)
+                            .clickable { onSelect(index) }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(song.imageUrl, null, Modifier.size(50.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)
+                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                            Text(song.title, color = if (song == currentSong) Color(0xFF1DB954) else Color.White, maxLines = 1)
+                            Text(song.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (song == currentSong) Icon(Icons.Default.Equalizer, null, tint = Color(0xFF1DB954))
+                    }
+                }
             }
         }
     }
 }
 
-/* ============================================================
-   ADD TO COLLECTION DIALOG
-   ============================================================ */
 @Composable
 fun AddToCollectionDialog(
-    currentSong: Song?,
-    playerVM: PlayerViewModel,
-    snackbarHostState: SnackbarHostState,
-    onDismiss: () -> Unit,
-    onAddToCollection: (Song, String) -> Unit
+    currentSong: Song?, playerVM: PlayerViewModel, onDismiss: () -> Unit, onAddToCollection: (Song, String) -> Unit
 ) {
     val collections by playerVM.collections.collectAsState()
     var selectedCollection by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF282828),
-        shape = RoundedCornerShape(16.dp),
-        title = {
-            Text(
-                "Thêm vào bộ sưu tập",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp
-            )
-        },
+        onDismissRequest = onDismiss, containerColor = Color(0xFF282828),
+        title = { Text("Thêm vào bộ sưu tập", color = Color.White) },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-            ) {
-                if (collections.isEmpty()) {
-                    Text(
-                        "Chưa có bộ sưu tập nào.\nĐang tạo bộ sưu tập mặc định...",
-                        color = Color.Gray,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
-                } else {
-                    LazyColumn {
-                        itemsIndexed(collections) { _, collection ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedCollection = collection }
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedCollection == collection,
-                                    onClick = { selectedCollection = collection },
-                                    colors = RadioButtonDefaults.colors(
-                                        selectedColor = Color(0xFF1DB954),
-                                        unselectedColor = Color.Gray
-                                    )
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    collection,
-                                    color = Color.White,
-                                    fontSize = 16.sp
-                                )
-                            }
-                        }
+            LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                if (collections.isEmpty()) item { Text("Chưa có bộ sưu tập nào.", color = Color.Gray) }
+                items(collections) { col ->
+                    Row(Modifier.fillMaxWidth().clickable { selectedCollection = col }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selectedCollection == col, onClick = { selectedCollection = col }, colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF1DB954)))
+                        Text(col, color = Color.White, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    if (currentSong != null && selectedCollection != null) {
-                        onAddToCollection(currentSong, selectedCollection!!)
-                        // Lưu ý: Việc hiển thị Snackbar đã được chuyển lên hàm onAddToCollection bên ngoài
-                    }
-                },
-                enabled = selectedCollection != null && currentSong != null,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF1DB954),
-                    disabledContainerColor = Color.Gray.copy(alpha = 0.3f)
-                ),
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Text("Thêm", color = Color.White, fontWeight = FontWeight.Bold)
-            }
+                onClick = { if (currentSong != null && selectedCollection != null) onAddToCollection(currentSong!!, selectedCollection!!) },
+                enabled = selectedCollection != null,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954))
+            ) { Text("Thêm", color = Color.White) }
         },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Text("Hủy", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy", color = Color.Gray) } }
     )
 }
 
-/* ============================================================
-   SLEEP TIMER DIALOG
-   ============================================================ */
 @Composable
-fun SleepTimerDialog(
-    onDismiss: () -> Unit,
-    onSelect: (Long) -> Unit
-) {
+fun SleepTimerDialog(onDismiss: () -> Unit, onSelect: (Long) -> Unit) {
     var selectedTab by remember { mutableStateOf(0) }
-    var selectedHour by remember { mutableStateOf(0) }
-    var selectedMinute by remember { mutableStateOf(0) }
+    var hour by remember { mutableIntStateOf(0) }
+    var minute by remember { mutableIntStateOf(0) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Hẹn giờ tắt nhạc", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        },
+        onDismissRequest = onDismiss, containerColor = Color(0xFF1E1E1E),
+        title = { Text("Hẹn giờ tắt nhạc", color = Color.White) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Tabs
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF2C2C2C), RoundedCornerShape(8.dp)),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    TabButton("Nhanh", selectedTab == 0) { selectedTab = 0 }
-                    TabButton("Tùy chỉnh", selectedTab == 1) { selectedTab = 1 }
+            Column {
+                Row(Modifier.fillMaxWidth().background(Color(0xFF2C2C2C), RoundedCornerShape(8.dp))) {
+                    listOf("Nhanh", "Tùy chỉnh").forEachIndexed { index, title ->
+                        Box(Modifier.weight(1f).clickable { selectedTab = index }.background(if (selectedTab == index) Color(0xFF1DB954) else Color.Transparent).padding(12.dp), Alignment.Center) {
+                            Text(title, color = Color.White)
+                        }
+                    }
                 }
-
                 Spacer(Modifier.height(16.dp))
 
                 if (selectedTab == 0) {
-                    // Quick options
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TimerOptionCard("5 phút") { onSelect(5 * 60 * 1000L) }
-                        TimerOptionCard("10 phút") { onSelect(10 * 60 * 1000L) }
-                        TimerOptionCard("20 phút") { onSelect(20 * 60 * 1000L) }
-                        TimerOptionCard("30 phút") { onSelect(30 * 60 * 1000L) }
-                        TimerOptionCard("1 giờ") { onSelect(60 * 60 * 1000L) }
-                        Divider(color = Color.White.copy(0.2f), modifier = Modifier.padding(vertical = 8.dp))
-                        TimerOptionCard("Hủy hẹn giờ", isCancel = true) { onSelect(0L) }
+                    listOf(5, 10, 20, 30, 60).forEach { m ->
+                        Text("$m phút", color = Color.White, modifier = Modifier.fillMaxWidth().clickable { onSelect(m * 60000L) }.padding(12.dp))
                     }
+                    Text("Hủy hẹn giờ", color = Color.Red, modifier = Modifier.fillMaxWidth().clickable { onSelect(0L) }.padding(12.dp))
                 } else {
-                    // Custom time picker
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("Chọn thời gian cụ thể", color = Color.White.copy(0.7f), fontSize = 14.sp)
-                        Spacer(Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Hour picker
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(onClick = { selectedHour = (selectedHour + 1) % 24 }) {
-                                    Icon(Icons.Default.KeyboardArrowUp, null, tint = Color.White)
-                                }
-                                Text(
-                                    text = String.format("%02d", selectedHour),
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                IconButton(onClick = { selectedHour = if (selectedHour > 0) selectedHour - 1 else 23 }) {
-                                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White)
-                                }
-                                Text("Giờ", fontSize = 12.sp, color = Color.White.copy(0.6f))
-                            }
-
-                            Text(":", fontSize = 32.sp, color = Color.White)
-
-                            // Minute picker
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(onClick = { selectedMinute = (selectedMinute + 5) % 60 }) {
-                                    Icon(Icons.Default.KeyboardArrowUp, null, tint = Color.White)
-                                }
-                                Text(
-                                    text = String.format("%02d", selectedMinute),
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                IconButton(onClick = { selectedMinute = if (selectedMinute >= 5) selectedMinute - 5 else 55 }) {
-                                    Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White)
-                                }
-                                Text("Phút", fontSize = 12.sp, color = Color.White.copy(0.6f))
-                            }
-                        }
-
-                        Spacer(Modifier.height(16.dp))
-
-                        Button(
-                            onClick = {
-                                val calendar = Calendar.getInstance()
-                                val currentHour = calendar.get(Calendar.HOUR_OF_DAY)
-                                val currentMinute = calendar.get(Calendar.MINUTE)
-
-                                var targetHour = selectedHour
-                                var targetMinute = selectedMinute
-
-                                if (targetHour < currentHour || (targetHour == currentHour && targetMinute <= currentMinute)) {
-                                    targetHour += 24
-                                }
-
-                                val totalMinutesNow = currentHour * 60 + currentMinute
-                                val totalMinutesTarget = targetHour * 60 + targetMinute
-                                val diffMinutes = totalMinutesTarget - totalMinutesNow
-
-                                val totalMs = diffMinutes * 60 * 1000L
-                                if (totalMs > 0) onSelect(totalMs)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954))
-                        ) {
-                            Text("Thiết lập", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
+                    Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
+                        NumberPicker(hour, 23) { hour = it }
+                        Text(":", color = Color.White, fontSize = 24.sp, modifier = Modifier.padding(horizontal = 8.dp))
+                        NumberPicker(minute, 59) { minute = it }
                     }
+                    Button(
+                        onClick = {
+                            val cal = Calendar.getInstance()
+                            val now = cal.timeInMillis
+                            cal.set(Calendar.HOUR_OF_DAY, hour)
+                            cal.set(Calendar.MINUTE, minute)
+                            if (cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
+                            onSelect(cal.timeInMillis - now)
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954))
+                    ) { Text("Đặt giờ") }
                 }
             }
         },
-        confirmButton = {},
-        containerColor = Color(0xFF1E1E1E)
+        confirmButton = {}
     )
 }
 
 @Composable
-fun RowScope.TabButton(text: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .weight(1f)
-            .clickable { onClick() }
-            .background(
-                if (selected) Color(0xFF1DB954) else Color.Transparent,
-                RoundedCornerShape(8.dp)
-            )
-            .padding(12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            fontSize = 14.sp
-        )
+fun NumberPicker(value: Int, max: Int, onValueChange: (Int) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = { onValueChange((value + 1) % (max + 1)) }) { Icon(Icons.Default.KeyboardArrowUp, null, tint = Color.White) }
+        Text(String.format("%02d", value), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        IconButton(onClick = { onValueChange(if (value > 0) value - 1 else max) }) { Icon(Icons.Default.KeyboardArrowDown, null, tint = Color.White) }
     }
 }
 
-@Composable
-fun TimerOptionCard(text: String, isCancel: Boolean = false, action: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { action() },
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF2C2C2C)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = text,
-                color = if (isCancel) Color(0xFFFF6B6B) else Color.White,
-                fontSize = 16.sp,
-                fontWeight = if (isCancel) FontWeight.Bold else FontWeight.Normal
-            )
-            if (!isCancel) {
-                Icon(
-                    Icons.Default.Timer,
-                    contentDescription = null,
-                    tint = Color.White.copy(0.5f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-/* ============================================================
-   TIME FORMAT
-   ============================================================ */
 fun formatTime(ms: Long): String {
     val s = ms / 1000
-    return "%02d:%02d".format(s / 60, s % 60)
+    return String.format("%02d:%02d", s / 60, s % 60)
 }

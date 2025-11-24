@@ -60,7 +60,9 @@ import java.text.Normalizer
 import java.util.*
 import com.google.firebase.auth.userProfileChangeRequest
 import com.google.firebase.storage.FirebaseStorage
-
+import com.cloudinary.android.MediaManager
+import com.cloudinary.android.callback.ErrorInfo
+import com.cloudinary.android.callback.UploadCallback
 // ======================================================
 // DATASTORE
 // ======================================================
@@ -346,159 +348,151 @@ fun HomeScreen(
 @Composable
 private fun AddSongDialog(
     onDismiss: () -> Unit,
-    onConfirm: (String, String, Uri, Uri?) -> Unit
+    // Lưu ý: Uri ở đây giờ chỉ dùng để hiện ảnh review thôi,
+    // dữ liệu thật lưu vào list sẽ là String (URL online)
+    onConfirm: (String, String, String, String?) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
     var selectedAudioUri by remember { mutableStateOf<Uri?>(null) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+
+    // Trạng thái loading
+    var isUploading by remember { mutableStateOf(false) }
+    var uploadStatus by remember { mutableStateOf("") } // Hiển thị % hoặc thông báo
+
     val context = LocalContext.current
 
-    fun safePersistPermission(uri: Uri) {
-        val flag = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        try {
-            context.contentResolver.takePersistableUriPermission(uri, flag)
-        } catch (_: SecurityException) {
-        } catch (_: Exception) {
-        }
-    }
-
+    // Launcher giữ nguyên (dùng GetContent hay OpenDocument đều được vì ta upload ngay)
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            safePersistPermission(uri)
-            selectedAudioUri = uri
-        }
-    }
+    ) { uri: Uri? -> selectedAudioUri = uri }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            safePersistPermission(uri)
-            selectedImageUri = uri
-        }
+    ) { uri: Uri? -> selectedImageUri = uri }
+
+    // Hàm upload file lên Cloudinary
+    fun uploadToCloudinary(
+        uri: Uri,
+        type: String, // "audio" hoặc "image" để quản lý folder nếu thích
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        MediaManager.get().upload(uri)
+            .unsigned("melody_upload") // <--- TÊN PRESET BẠN TẠO Ở BƯỚC 1
+            .option("resource_type", "auto") // Tự động nhận diện mp3 hay jpg
+            .callback(object : UploadCallback {
+                override fun onStart(requestId: String) {}
+                override fun onProgress(requestId: String, bytes: Long, totalBytes: Long) {
+                    // Tính phần trăm upload nếu muốn
+                }
+                override fun onSuccess(requestId: String, resultData: Map<*, *>) {
+                    val url = resultData["secure_url"] as String
+                    onSuccess(url)
+                }
+                override fun onError(requestId: String, error: ErrorInfo) {
+                    onError(error.description)
+                }
+                override fun onReschedule(requestId: String, error: ErrorInfo) {}
+            })
+            .dispatch()
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isUploading) onDismiss() }, // Không cho tắt khi đang upload
         containerColor = Color(0xFF1A1F3A),
-        title = {
-            Text(
-                "Thêm bài hát",
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                fontSize = 20.sp
-            )
-        },
+        title = { Text("Thêm bài hát (Cloud)", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                // ... (Phần UI chọn Ảnh và Text Field giữ nguyên như cũ) ...
+                // Chỉ thêm đoạn hiển thị trạng thái upload
+                if (isUploading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Color(0xFF1DB954))
+                    Text(uploadStatus, color = Color.Yellow, fontSize = 12.sp)
+                }
 
-                // Ảnh bìa
+                // Nút chọn ảnh (giữ nguyên UI cũ)
                 Box(
                     modifier = Modifier
                         .size(100.dp)
                         .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF2A3050))
-                        .clickable { imagePickerLauncher.launch("image/*") },
-                    contentAlignment = Alignment.Center
+                        .background(Color.Gray)
+                        .clickable { if(!isUploading) imagePickerLauncher.launch("image/*") }
                 ) {
                     if (selectedImageUri != null) {
-                        AsyncImage(
-                            model = selectedImageUri,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
+                        AsyncImage(model = selectedImageUri, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
-                        Icon(
-                            Icons.Default.AddPhotoAlternate,
-                            null,
-                            tint = Color(0xFF7A8BA0),
-                            modifier = Modifier.size(40.dp)
-                        )
+                        Icon(Icons.Default.AddPhotoAlternate, null)
                     }
                 }
 
-                // Tên bài hát
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Tên bài hát") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF1DB954),
-                        unfocusedBorderColor = Color(0xFF4A5568)
-                    )
-                )
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Tên bài hát") })
+                OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Nghệ sĩ") })
 
-                // Nghệ sĩ
-                OutlinedTextField(
-                    value = artist,
-                    onValueChange = { artist = it },
-                    label = { Text("Nghệ sĩ") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF1DB954),
-                        unfocusedBorderColor = Color(0xFF4A5568)
-                    )
-                )
-
-                // Chọn tệp nhạc
                 Button(
-                    onClick = { audioPickerLauncher.launch("audio/*") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
+                    onClick = { if(!isUploading) audioPickerLauncher.launch("audio/*") },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (selectedAudioUri == null)
-                            Color(0xFF2A3050)
-                        else
-                            Color(0xFF1DB954)
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        if (selectedAudioUri == null) Icons.Default.MusicNote else Icons.Default.CheckCircle,
-                        null,
-                        modifier = Modifier.size(20.dp)
+                        containerColor = if (selectedAudioUri != null) Color(0xFF1DB954) else Color(0xFF2A3050)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (selectedAudioUri == null) "Chọn tệp nhạc" else "Đã chọn")
+                ) {
+                    Text(if (selectedAudioUri == null) "Chọn nhạc" else "Đã chọn nhạc")
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    selectedAudioUri?.let { audioUri ->
-                        onConfirm(title.trim(), artist.trim(), audioUri, selectedImageUri)
+                    if (selectedAudioUri != null && title.isNotBlank()) {
+                        isUploading = true
+                        uploadStatus = "Đang tải ảnh..."
+
+                        // Logic Upload lồng nhau (Nested): Upload Ảnh -> Xong -> Upload Nhạc -> Xong -> Lưu
+                        val handleAudioUpload = { imageUrl: String? ->
+                            uploadStatus = "Đang tải nhạc (sẽ hơi lâu)..."
+                            uploadToCloudinary(
+                                uri = selectedAudioUri!!,
+                                type = "audio",
+                                onSuccess = { audioUrl ->
+                                    // Cả 2 đã xong, trả về URL
+                                    isUploading = false
+                                    onConfirm(title, artist, audioUrl, imageUrl)
+                                },
+                                onError = { err ->
+                                    isUploading = false
+                                    uploadStatus = "Lỗi tải nhạc: $err"
+                                }
+                            )
+                        }
+
+                        if (selectedImageUri != null) {
+                            uploadToCloudinary(
+                                uri = selectedImageUri!!,
+                                type = "image",
+                                onSuccess = { url -> handleAudioUpload(url) },
+                                onError = { err ->
+                                    isUploading = false
+                                    uploadStatus = "Lỗi tải ảnh: $err"
+                                }
+                            )
+                        } else {
+                            handleAudioUpload(null) // Không có ảnh thì upload nhạc luôn
+                        }
                     }
                 },
-                enabled = title.isNotBlank() && artist.isNotBlank() && selectedAudioUri != null,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF1DB954)
-                )
+                enabled = !isUploading && title.isNotBlank() && selectedAudioUri != null,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954))
             ) {
-                Text("Thêm")
+                Text(if (isUploading) "Đang xử lý..." else "Thêm")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Hủy", color = Color(0xFFB3B3B3))
+            if (!isUploading) {
+                TextButton(onClick = onDismiss) { Text("Hủy", color = Color.Gray) }
             }
         }
     )
 }
-
 // ======================================================
 // DATASTORE HELPER (GIỮ NGUYÊN)
 // ======================================================
@@ -1773,7 +1767,9 @@ private fun getDefaultSongs() = listOf(
     Song(
         title = "Âm Thầm Bên Em",
         artist = "Sơn Tùng M-TP",
-        resId = "am_tham_ben_em",
+        resId = null,
+        // Thêm dòng này vào:
+        audioUrl = "https://res.cloudinary.com/djp9dqoyt/video/upload/v1763961211/am_tham_ben_em_tcwett.mp3",
         imageUrl = "https://i.ytimg.com/vi/30KI5SuECuc/hqdefault.jpg?sqp=-oaymwEnCOADEI4CSFryq4qpAxkIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB&rs=AOn4CLCOcVxGpAygoVNZRBVjOSfDruVQSA"
     ),
     Song(
@@ -1785,7 +1781,9 @@ private fun getDefaultSongs() = listOf(
     Song(
         title = "Đông Kiếm Em",
         artist = "Vũ.",
-        resId = "dong_kiem_em_vu_original",
-        imageUrl = "https://i.ytimg.com/vi/NLBTbCfR-Fg/hq720.jpg?sqp=-oaymwFBCNAFEJQDSFryq4qpAzMIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB8AEB-AH-CYAC0AWKAgwIABABGHIgVCg4MA8=&rs=AOn4CLCIw760FyRwZy1lo-ANjPwSivRxgg"
+        resId = null,
+        audioUrl = "https://res.cloudinary.com/djp9dqoyt/video/upload/v1763961392/dong_kiem_em_vu_original_f9mowt.mp3",
+        imageUrl = "https://i.ytimg.com/vi/NLBTbCfR-Fg/hq720.jpg?sqp=-oaymwFBCNAFEJQDSFryq4qpAzMIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB8AEB-AH-CYAC0AWKAgwIABABGHIgVCg4MA8=&rs=AOn4CLCIw760FyRwZy1lo-ANjPwSivRxgg",
+        lyrics = "https://res.cloudinary.com/djp9dqoyt/raw/upload/v1763992755/dong_kiem_em_1_qhgulx.lrc"
     )
 )
