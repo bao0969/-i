@@ -388,46 +388,108 @@ fun AddToCollectionDialog(
 @Composable
 fun SleepTimerDialog(onDismiss: () -> Unit, onSelect: (Long) -> Unit) {
     var selectedTab by remember { mutableStateOf(0) }
-    var hour by remember { mutableIntStateOf(0) }
-    var minute by remember { mutableIntStateOf(0) }
+
+    // Biến cho Tab 1: Hẹn giờ theo giờ đồng hồ
+    var alarmHour by remember { mutableIntStateOf(0) }
+    var alarmMinute by remember { mutableIntStateOf(0) }
+
+    // Biến mới cho Tab 0: Hẹn giờ theo thời lượng (Giờ - Phút - Giây)
+    var durationHour by remember { mutableIntStateOf(0) }
+    var durationMinute by remember { mutableIntStateOf(0) }
+    var durationSecond by remember { mutableIntStateOf(0) } // Thêm biến giây
 
     AlertDialog(
-        onDismissRequest = onDismiss, containerColor = Color(0xFF1E1E1E),
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1E1E1E),
         title = { Text("Hẹn giờ tắt nhạc", color = Color.White) },
         text = {
             Column {
-                Row(Modifier.fillMaxWidth().background(Color(0xFF2C2C2C), RoundedCornerShape(8.dp))) {
-                    listOf("Nhanh", "Tùy chỉnh").forEachIndexed { index, title ->
-                        Box(Modifier.weight(1f).clickable { selectedTab = index }.background(if (selectedTab == index) Color(0xFF1DB954) else Color.Transparent).padding(12.dp), Alignment.Center) {
-                            Text(title, color = Color.White)
+                // --- TAB HEADER ---
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF2C2C2C), RoundedCornerShape(8.dp))
+                ) {
+                    listOf("Nhanh", "Theo giờ").forEachIndexed { index, title ->
+                        Box(
+                            Modifier.weight(1f).clickable { selectedTab = index }
+                                .background(
+                                    if (selectedTab == index) Color(0xFF1DB954) else Color.Transparent,
+                                    RoundedCornerShape(8.dp)
+                                ).padding(vertical = 12.dp),
+                            Alignment.Center
+                        ) {
+                            Text(title, color = Color.White, fontSize = 13.sp)
                         }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
 
+                // --- TAB CONTENT ---
                 if (selectedTab == 0) {
-                    listOf(5, 10, 20, 30, 60).forEach { m ->
-                        Text("$m phút", color = Color.White, modifier = Modifier.fillMaxWidth().clickable { onSelect(m * 60000L) }.padding(12.dp))
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        // Các mốc có sẵn
+                        listOf(5, 10, 20, 30, 60).forEach { m ->
+                            Text("$m phút", color = Color.White, modifier = Modifier.fillMaxWidth().clickable { onSelect(m * 60000L) }.padding(12.dp))
+                        }
+                        Text("Hủy hẹn giờ", color = Color.Red, modifier = Modifier.fillMaxWidth().clickable { onSelect(0L) }.padding(12.dp))
+
+                        HorizontalDivider(color = Color.Gray, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
+
+                        // --- PHẦN TÙY CHỈNH: GIỜ : PHÚT : GIÂY ---
+                        Text("Tùy chỉnh (Giờ : Phút : Giây)", color = Color.LightGray, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            Arrangement.Center,
+                            Alignment.CenterVertically
+                        ) {
+                            // Giờ
+                            NumberPicker(durationHour, 23) { durationHour = it }
+                            Text(" : ", color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+
+                            // Phút
+                            NumberPicker(durationMinute, 59) { durationMinute = it }
+                            Text(" : ", color = Color.White, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+
+                            // Giây (Mới thêm)
+                            NumberPicker(durationSecond, 59) { durationSecond = it }
+                        }
+
+                        Button(
+                            onClick = {
+                                // Tính tổng mili-giây: (Giờ*3600000) + (Phút*60000) + (Giây*1000)
+                                val totalMillis = (durationHour * 3600000L) + (durationMinute * 60000L) + (durationSecond * 1000L)
+                                if (totalMillis > 0) {
+                                    onSelect(totalMillis)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3E3E3E))
+                        ) { Text("Bắt đầu đếm ngược") }
                     }
-                    Text("Hủy hẹn giờ", color = Color.Red, modifier = Modifier.fillMaxWidth().clickable { onSelect(0L) }.padding(12.dp))
+
                 } else {
-                    Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                        NumberPicker(hour, 23) { hour = it }
-                        Text(":", color = Color.White, fontSize = 24.sp, modifier = Modifier.padding(horizontal = 8.dp))
-                        NumberPicker(minute, 59) { minute = it }
+                    // === TAB 1: GIỮ NGUYÊN ===
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Tắt nhạc lúc:", color = Color.LightGray, modifier = Modifier.padding(bottom = 16.dp))
+                        Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
+                            NumberPicker(alarmHour, 23) { alarmHour = it }
+                            Text(":", color = Color.White, fontSize = 24.sp, modifier = Modifier.padding(horizontal = 8.dp))
+                            NumberPicker(alarmMinute, 59) { alarmMinute = it }
+                        }
+                        Button(
+                            onClick = {
+                                val cal = Calendar.getInstance()
+                                val now = cal.timeInMillis
+                                cal.set(Calendar.HOUR_OF_DAY, alarmHour)
+                                cal.set(Calendar.MINUTE, alarmMinute)
+                                cal.set(Calendar.SECOND, 0)
+                                if (cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
+                                onSelect(cal.timeInMillis - now)
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954))
+                        ) { Text("Đặt giờ") }
                     }
-                    Button(
-                        onClick = {
-                            val cal = Calendar.getInstance()
-                            val now = cal.timeInMillis
-                            cal.set(Calendar.HOUR_OF_DAY, hour)
-                            cal.set(Calendar.MINUTE, minute)
-                            if (cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
-                            onSelect(cal.timeInMillis - now)
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954))
-                    ) { Text("Đặt giờ") }
                 }
             }
         },

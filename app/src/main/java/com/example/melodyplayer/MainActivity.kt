@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         // ============================================================
         try {
             val config = HashMap<String, String>()
-            config["cloud_name"] = "melody_upload"
+            config["cloud_name"] = "djp9dqoyt"
             config["secure"] = "true"
             MediaManager.init(this, config)
         } catch (e: Exception) {

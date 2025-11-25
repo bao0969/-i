@@ -238,15 +238,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _playbackError.value = null
     }
 
-    // ================== LYRIC LOGIC (MỚI - KHÔNG DÙNG API) ==================
-
-    /**
-     * Hàm này tự động tải lyric dựa trên nguồn nhạc:
-     * 1. Nếu là URL Online -> Đổi đuôi thành .lrc và tải về.
-     * 2. Nếu là File Local -> Tìm file .lrc cùng thư mục.
-     * 3. Nếu là Resource ID -> Tìm file .lrc trong assets.
-     */
-    // ================== LYRIC LOGIC (CẬP NHẬT) ==================
 
     private fun loadLyrics(song: Song) {
         viewModelScope.launch(Dispatchers.IO) {

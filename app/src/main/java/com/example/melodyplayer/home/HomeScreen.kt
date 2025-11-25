@@ -1762,13 +1762,13 @@ private fun getDefaultSongs() = listOf(
         title = "Ánh Nắng Của Anh",
         artist = "Đức Phúc",
         resId = "anh_nang_cua_anh_ost_cho_em_den_ngay_mai_duc_phuc_official_mv_nhac_tre_hay_moi_nhat",
-        imageUrl = "https://i.ytimg.com/vi/ds_U7Ifvsx4/hq720.jpg?sqp=-oaymwEnCNAFEJQDSFryq4qpAxkIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB&rs=AOn4CLCBOwDjXbms1yYFnPTJm6srH9R9UQ"
+        imageUrl = "https://i.ytimg.com/vi/ds_U7Ifvsx4/hq720.jpg?sqp=-oaymwEnCNAFEJQDSFryq4qpAxkIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB&rs=AOn4CLCBOwDjXbms1yYFnPTJm6srH9R9UQ",
+        lyrics ="https://res.cloudinary.com/djp9dqoyt/raw/upload/v1764029809/anh_nang_cua_anh_iiq8ky.lrc"
     ),
     Song(
         title = "Âm Thầm Bên Em",
         artist = "Sơn Tùng M-TP",
         resId = null,
-        // Thêm dòng này vào:
         audioUrl = "https://res.cloudinary.com/djp9dqoyt/video/upload/v1763961211/am_tham_ben_em_tcwett.mp3",
         imageUrl = "https://i.ytimg.com/vi/30KI5SuECuc/hqdefault.jpg?sqp=-oaymwEnCOADEI4CSFryq4qpAxkIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB&rs=AOn4CLCOcVxGpAygoVNZRBVjOSfDruVQSA"
     ),
